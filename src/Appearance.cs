@@ -147,65 +147,178 @@ internal static class AppTheme
         Mode = n;
         Refresh();
     }
-    internal static void Style(ContextMenuStrip menu)
+    internal static Action OpenUpdates { get; set; }
+    internal static bool UpdateAvailable { get; set; }
+
+    static GraphicsPath Round(float x, float y, float w, float h, float radius)
     {
+        float d = Math.Min(radius * 2, Math.Min(w, h));
+        var path = new GraphicsPath();
+        path.AddArc(x, y, d, d, 180, 90);
+        path.AddArc(x + w - d, y, d, d, 270, 90);
+        path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+        path.AddArc(x, y + h - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+    static int Pixels(float value)
+    {
+        return (int)Math.Round(value * Scale);
+    }
+    static readonly float Scale = GetScale();
+    static float GetScale()
+    {
+        using (var g = Graphics.FromHwnd(IntPtr.Zero))
+            return g.DpiX / 96f;
+    }
+    internal static void Style(ToolStripDropDown menu)
+    {
+        var native = menu as ToolStripDropDownMenu;
+        if (native != null)
+        {
+            native.ShowImageMargin = false;
+            native.ShowCheckMargin = true;
+            menu.Font = new Font("Segoe UI", 10f);
+            menu.Padding = new Padding(2, Pixels(6), 2, Pixels(6));
+            menu.ItemAdded += delegate(object sender, ToolStripItemEventArgs e)
+            {
+                if (e.Item is ToolStripMenuItem)
+                    e.Item.Padding = new Padding(0, Pixels(6), 0, Pixels(6));
+            };
+        }
         menu.Renderer = new MenuRenderer();
         menu.Opening += delegate
         {
             menu.BackColor = Card;
             menu.ForeColor = Ink;
         };
+        EventHandler resize = delegate
+        {
+            if (menu.Width < 2 || menu.Height < 2) return;
+            using (var path = Round(0, 0, menu.Width, menu.Height, Pixels(12)))
+                menu.Region = new Region(path);
+        };
+        menu.SizeChanged += resize;
+        menu.Opened += resize;
+        resize(null, EventArgs.Empty);
     }
-    static void Choices(ToolStripItemCollection items)
+
+    sealed class Choice : ToolStripMenuItem
     {
-        items.Clear();
+        readonly int mode;
+        internal Choice(int index) : base(index == 3 ? "Обновления" : Names[index])
+        {
+            mode = index;
+            AutoSize = false;
+            Size = new Size(Pixels(202), Pixels(37));
+            Margin = new Padding(0);
+            Padding = Padding.Empty;
+            Checked = index == Mode;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var saved = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.ScaleTransform(Scale, Scale);
+            float w = Width / Scale, cy = Height / Scale / 2;
+            bool active = mode == Mode;
+            Color color = active || Selected ? Accent : Muted;
+            if (Selected || active)
+            {
+                using (var path = Round(0, 1, w, cy * 2 - 2, 8))
+                using (var brush = new SolidBrush(active ? Tint : Field))
+                    g.FillPath(brush, path);
+            }
+            using (var pen = new Pen(color, 1.65f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            {
+                if (mode == 0)
+                {
+                    using (var path = Round(12, cy - 7, 16, 11, 2)) g.DrawPath(pen, path);
+                    g.DrawLine(pen, 20, cy + 4, 20, cy + 7);
+                    g.DrawLine(pen, 16, cy + 7, 24, cy + 7);
+                }
+                else if (mode == 3)
+                {
+                    g.DrawLine(pen, 20, cy - 8, 20, cy + 2);
+                    g.DrawLines(pen, new[] { new PointF(15, cy - 2), new PointF(20, cy + 3), new PointF(25, cy - 2) });
+                    g.DrawLines(pen, new[] { new PointF(12, cy + 4), new PointF(12, cy + 8), new PointF(28, cy + 8), new PointF(28, cy + 4) });
+                    if (UpdateAvailable)
+                        using (var brush = new SolidBrush(Accent)) g.FillEllipse(brush, w - 24, cy - 4, 8, 8);
+                    else
+                        g.DrawLines(pen, new[] { new PointF(w - 22, cy - 4), new PointF(w - 18, cy), new PointF(w - 22, cy + 4) });
+                }
+                else DrawSymbol(g, 20, cy, color, mode == 1);
+                if (active)
+                    g.DrawLines(pen, new[] { new PointF(w - 26, cy), new PointF(w - 22, cy + 4), new PointF(w - 14, cy - 4) });
+            }
+            g.Restore(saved);
+            using (var font = new Font(active ? "Segoe UI Semibold" : "Segoe UI", 10f))
+                TextRenderer.DrawText(g, Text, font, new Rectangle(Pixels(39), 0, Width - Pixels(73), Height),
+                    active ? Accent : Ink, TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
+    }
+
+    internal static ToolStripDropDown Selector(bool updates)
+    {
+        var menu = new ToolStripDropDown
+        {
+            LayoutStyle = ToolStripLayoutStyle.Flow,
+            AutoSize = true, Padding = new Padding(Pixels(6))
+        };
+        var flow = (FlowLayoutSettings)menu.LayoutSettings;
+        flow.FlowDirection = FlowDirection.TopDown;
+        flow.WrapContents = false;
+        Style(menu);
         for (int i = 0; i < Names.Length; i++)
         {
             int mode = i;
-            var option = new ToolStripMenuItem(Names[i]) { Checked = Mode == i };
-            option.Click += delegate
-            {
-                Choose(mode);
-            };
-            items.Add(option);
+            var option = new Choice(mode);
+            option.Click += delegate { Choose(mode); };
+            menu.Items.Add(option);
         }
+        if (updates)
+        {
+            menu.Items.Add(new ToolStripSeparator { AutoSize = false, Size = new Size(Pixels(202), Pixels(9)), Margin = Padding.Empty });
+            var link = new Choice(3);
+            link.Click += delegate { if (OpenUpdates != null) OpenUpdates(); };
+            menu.Items.Add(link);
+        }
+        menu.Opening += delegate
+        {
+            for (int i = 0; i < Names.Length; i++)
+                ((Choice)menu.Items[i]).Checked = Mode == i;
+        };
+        return menu;
     }
     internal static ToolStripMenuItem MenuItem()
     {
-        var item = new ToolStripMenuItem("Тема");
-        Choices(item.DropDownItems);
-        item.DropDownOpening += delegate
-        {
-            item.DropDown.BackColor = Card;
-            item.DropDown.Renderer = new MenuRenderer();
-            for (int i = 0; i < item.DropDownItems.Count; i++)
-                ((ToolStripMenuItem)item.DropDownItems[i]).Checked = Mode == i;
-        };
-        return item;
+        return new ToolStripMenuItem("Тема") { DropDown = Selector(false) };
     }
     internal static void Show(Control owner, int x, int y)
     {
-        var menu = new ContextMenuStrip();
-        Style(menu);
-        Choices(menu.Items);
+        var menu = Selector(OpenUpdates != null);
         menu.Closed += delegate
         {
             if (!owner.IsDisposed && owner.IsHandleCreated)
-                owner.BeginInvoke((MethodInvoker)delegate
-                {
-                    menu.Dispose();
-                });
+                owner.BeginInvoke((MethodInvoker)delegate { menu.Dispose(); });
         };
-        menu.Show(owner, new Point(x, y));
+        menu.Show(owner, new Point(x - Pixels(185), y));
     }
     internal static void Symbol(Graphics g, float x, float y, Color ink)
+    {
+        DrawSymbol(g, x, y, ink, Dark);
+        if (UpdateAvailable)
+            using (var brush = new SolidBrush(Accent)) g.FillEllipse(brush, x + 7, y - 13, 6, 6);
+    }
+    static void DrawSymbol(Graphics g, float x, float y, Color ink, bool sun)
     {
         var save = g.Save();
         g.TranslateTransform(x, y);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var p = new Pen(ink, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
         {
-            if (Dark)
+            if (sun)
             {
                 g.DrawEllipse(p, -4, -4, 8, 8);
                 for (int i = 0; i < 8; i++)
@@ -242,8 +355,11 @@ internal static class AppTheme
         }
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
         {
-            using (var b = new SolidBrush(e.Item.Selected ? Tint : Card))
-                e.Graphics.FillRectangle(b, new Rectangle(Point.Empty, e.Item.Size));
+            if (!e.Item.Selected) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(Tint))
+            using (var path = Round(5, 1, e.Item.Width - 10, e.Item.Height - 2, Pixels(7)))
+                e.Graphics.FillPath(b, path);
         }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
@@ -257,8 +373,10 @@ internal static class AppTheme
         }
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
         {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             using (var p = new Pen(Line))
-                e.Graphics.DrawRectangle(p, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+            using (var path = Round(.5f, .5f, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1, Pixels(12)))
+                e.Graphics.DrawPath(p, path);
         }
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {

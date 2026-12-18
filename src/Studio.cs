@@ -391,6 +391,10 @@ internal sealed partial class Studio : Form
     {
         return MessageBox.Show(this, message, "Mouse Battery", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }
+    internal bool SafeToRestart
+    {
+        get { return !working && !recording && !macroDirty && (original == null || original.EqualsConfig(Edited())); }
+    }
     bool CanLeave()
     {
         if (recording)

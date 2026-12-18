@@ -76,8 +76,8 @@ internal sealed partial class Studio
         var more = Btn(surface, "Устройство", 793, 31, 125, delegate
         {
         });
-        var theme=At(surface,new ActionButton{Symbol="theme",Plain=true,Font=Face(13),Cursor=Cursors.Hand,AccessibleName="Тема"},925,29,34,35);
-        theme.Click+=delegate{AppTheme.Show(theme,0,theme.Height+3);};
+        var theme=At(surface,new ActionButton{Symbol="theme",Plain=true,Font=Face(13),Cursor=Cursors.Hand,AccessibleName="Тема и обновления"},925,29,34,35);
+        theme.Click+=delegate{AppTheme.Show(theme,theme.Width/2,theme.Height+3);};
         var options = new ContextMenuStrip();
         AppTheme.Style(options);
         options.Items.Add("Сопряжение…", null, delegate
