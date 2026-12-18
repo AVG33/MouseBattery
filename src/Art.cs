@@ -6,10 +6,56 @@ using System.Runtime.InteropServices;
 
 static class Art
 {
-    public const int W = 396, H = 320;
-    static Color Ink = Color.FromArgb(21, 32, 55), Blue = Color.FromArgb(0, 124, 145), Green = Color.FromArgb(0, 141, 100),
-        Muted = Color.FromArgb(91, 106, 131), Gray = Color.FromArgb(226, 232, 241), Paper = Color.FromArgb(248, 250, 254),
-        Red = Color.FromArgb(206, 62, 55);
+    public const int W = 396, H = 374;
+    static Color Ink
+    {
+        get
+        {
+            return AppTheme.Ink;
+        }
+    }
+    static Color Blue
+    {
+        get
+        {
+            return AppTheme.Accent;
+        }
+    }
+    static Color Green
+    {
+        get
+        {
+            return AppTheme.Green;
+        }
+    }
+    static Color Muted
+    {
+        get
+        {
+            return AppTheme.Muted;
+        }
+    }
+    static Color Gray
+    {
+        get
+        {
+            return AppTheme.Line;
+        }
+    }
+    static Color Paper
+    {
+        get
+        {
+            return AppTheme.Paper;
+        }
+    }
+    static Color Red
+    {
+        get
+        {
+            return AppTheme.Red;
+        }
+    }
     static Color Accent(Reading r)
     {
         return r.Charging || r.Percent == 100 ? Green : r.Low || r.Status == "Ошибка батареи" ? Red : r.Percent < 0 ? Muted : Blue;
@@ -25,18 +71,18 @@ static class Art
         p.CloseFigure();
         return p;
     }
-    static void Fill(Graphics g, Color c, float x, float y, float w, float h, float radius)
+    internal static void Fill(Graphics g, Color c, float x, float y, float w, float h, float radius)
     {
         using (var path = Box(x, y, w, h, radius))
         using (var b = new SolidBrush(c))
             g.FillPath(b, path);
     }
-    static void Dot(Graphics g, Color c, float x, float y, float radius)
+    internal static void Dot(Graphics g, Color c, float x, float y, float radius)
     {
         using (var b = new SolidBrush(c))
             g.FillEllipse(b, x - radius, y - radius, radius * 2, radius * 2);
     }
-    static void Label(Graphics g, string s, float x, float y, float size, Color c, bool bold = false, bool center = false)
+    internal static void Label(Graphics g, string s, float x, float y, float size, Color c, bool bold = false, bool center = false)
     {
         using (var f = new Font(bold ? "Segoe UI Semibold" : "Segoe UI", size, FontStyle.Regular, GraphicsUnit.Pixel))
         using (var b = new SolidBrush(c))
@@ -71,9 +117,9 @@ static class Art
                 }
                 g.Restore(st);
             }
-            Fill(g, Ink, 0, 33, 6, 14, 2);
-            Fill(g, Ink, 0, 49, 6, 11, 2);
-            using (var shell = new LinearGradientBrush(new Point(2, 4), new Point(76, 5), Color.White, Gray))
+            Fill(g, Color.FromArgb(21, 32, 55), 0, 33, 6, 14, 2);
+            Fill(g, Color.FromArgb(21, 32, 55), 0, 49, 6, 11, 2);
+            using (var shell = new LinearGradientBrush(new Point(2, 4), new Point(76, 5), Color.White, Color.FromArgb(226, 232, 241)))
             using (var outline = new Pen(Color.FromArgb(155, 171, 193), 1.25f))
             {
                 shell.InterpolationColors = new ColorBlend { Colors = new[] { Color.FromArgb(176, 193, 213), Color.FromArgb(239, 244, 251), Color.White, Color.FromArgb(234, 239, 247), Color.FromArgb(158, 174, 199) }, Positions = new[] { 0f, .12f, .4f, .78f, 1f } };
@@ -85,13 +131,13 @@ static class Art
                 g.DrawBezier(seam, 2, 47, 18, 53, 60, 53, 76, 47);
                 g.DrawLine(seam, 39, 1, 39, 50);
             }
-            Fill(g, Ink, 32, 12, 14, 30, 7);
+            Fill(g, Color.FromArgb(21, 32, 55), 32, 12, 14, 30, 7);
             Fill(g, Color.FromArgb(59, 73, 92), 34, 14, 10, 24, 5);
             using (var rubber = new Pen(Color.FromArgb(143, 161, 182), 1))
                 for (int y = 17; y <= 35; y += 3)
                     g.DrawLine(rubber, 35, y, 43, y);
-            Fill(g, active ? Blue : Muted, 36, 55, 6, 3, 1.5f);
-            using (var logo = new Pen(active ? Blue : Muted, 2.4f))
+            Fill(g, active ? Color.FromArgb(0, 124, 145) : Color.FromArgb(91, 106, 131), 36, 55, 6, 3, 1.5f);
+            using (var logo = new Pen(active ? Color.FromArgb(0, 124, 145) : Color.FromArgb(91, 106, 131), 2.4f))
             {
                 logo.StartCap = logo.EndCap = LineCap.Round;
                 g.DrawLines(logo, new Point[] { new Point(31, 83), new Point(39, 89), new Point(47, 83) });
@@ -102,8 +148,8 @@ static class Art
     }
     static void Switch(Graphics g, float y, string title, bool on, bool hover)
     {
-        Fill(g, on ? (hover ? Color.FromArgb(0, 100, 115) : Blue) : hover ? Muted : Color.FromArgb(151, 165, 184), 24, y - 9.5f, 34, 19, 9.5f);
-        Dot(g, Color.White, on ? 48.5f : 33.5f, y, 7);
+        Fill(g, on ? (hover ? (AppTheme.Dark ? Color.White : Color.FromArgb(26, 79, 148)) : Blue) : hover ? Muted : AppTheme.ToggleOff, 24, y - 9.5f, 34, 19, 9.5f);
+        Dot(g, on ? AppTheme.OnAccent : Color.White, on ? 48.5f : 33.5f, y, 7);
         Label(g, title, 69, y, 14, hover || on ? Ink : Muted);
     }
     public static void Paint(Graphics g, Reading r, bool startup, int hover, bool pin = true, bool minimize = true, bool failed = false)
@@ -115,15 +161,18 @@ static class Art
         string name = r.Name.Length > 20 ? r.Name.Substring(0, 19) + "…" : r.Name;
         float font = 19;
         using (var test = new Font("Segoe UI Semibold", font, FontStyle.Regular, GraphicsUnit.Pixel))
-            font = Math.Min(font, font * 192 / g.MeasureString(name, test).Width);
+            font = Math.Min(font, font * 165 / g.MeasureString(name, test).Width);
         Label(g, name, 24, 28, font, Ink, true);
         if (r.Link != "")
         {
             int w = r.Link == "USB" ? 64 : r.Link == "Bluetooth" ? 96 : 86;
-            Fill(g, Color.FromArgb(216, 243, 245), 324 - w, 16, w, 25, 12);
-            Dot(g, Blue, 338 - w, 28.5f, 3.5f);
-            Label(g, r.Link, 348 - w, 28, 13, Blue, true);
+            Fill(g, AppTheme.Tint, 293 - w, 16, w, 25, 12);
+            Dot(g, Blue, 307 - w, 28.5f, 3.5f);
+            Label(g, r.Link, 317 - w, 28, 13, Blue, true);
         }
+        if (hover == 8)
+            Fill(g, Gray, 303, 10, 36, 36, 10);
+        AppTheme.Symbol(g, 321, 28, hover == 8 ? Blue : Muted);
         if (hover == 1)
             Fill(g, Gray, 343, 10, 36, 36, 10);
         using (var pen = new Pen(Muted, 1.8f))
@@ -159,6 +208,8 @@ static class Art
         if (failed)
             Label(g, "Настроить…", 291, 224, 13, hover == 6 ? Ink : Blue, true);
         Label(g, "Выйти", 331, 294, 14, hover == 3 ? Red : Muted, true);
+        Fill(g, hover == 7 ? (AppTheme.Dark ? Color.FromArgb(123, 234, 236) : Color.FromArgb(0, 97, 116)) : Blue, 24, 319, 348, 39, 9);
+        Label(g, "Полный интерфейс", 198, 338, 15, AppTheme.OnAccent, true, true);
         using (var border = Box(0.5f, 0.5f, W - 1, H - 1, 15))
         using (var pen = new Pen(Gray))
             g.DrawPath(pen, border);
@@ -204,9 +255,9 @@ static class Art
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.Half;
             Color fg = light ? Color.FromArgb(31, 35, 43) : Color.White;
-            Color active = r.Low || r.Status == "Ошибка батареи" ? (light ? Red : Color.FromArgb(255, 102, 97))
-                : r.Charging || r.Percent == 100 ? (light ? Green : Color.FromArgb(68, 230, 151))
-                : light ? Blue : Color.FromArgb(29, 216, 218);
+            Color active = r.Low || r.Status == "Ошибка батареи" ? (light ? Color.FromArgb(190, 55, 62) : Color.FromArgb(255, 102, 97))
+                : r.Charging || r.Percent == 100 ? (light ? Color.FromArgb(0, 130, 95) : Color.FromArgb(68, 230, 151))
+                : light ? Color.FromArgb(0, 124, 145) : Color.FromArgb(29, 216, 218);
             if (r.Percent < 0)
             {
                 MiniMouse(g, r.Status == "Ошибка батареи" ? active : Color.FromArgb(165, fg), 0, size * .18f, size);

@@ -353,12 +353,12 @@ public static partial class Sensors
                 if (r == null)
                     r = Logitech(m);
                 if (r == null)
-                foreach (string p in m.paths)
-                {
-                    r = Standard(m, p);
-                    if (r != null)
-                        break;
-                }
+                    foreach (string p in m.paths)
+                    {
+                        r = Standard(m, p);
+                        if (r != null)
+                            break;
+                    }
                 if (r != null)
                 {
                     results.Add(r);

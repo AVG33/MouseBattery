@@ -8,13 +8,21 @@ if not exist "%CSC%" (
     exit /b 1
 )
 if not exist bin mkdir bin
+"%CSC%" /nologo /codepage:65001 /optimize+ /out:bin\ThemeTests.exe src\Appearance.cs tests\ThemeTests.cs
+if errorlevel 1 exit /b 1
+bin\ThemeTests.exe
+if errorlevel 1 exit /b 1
 set "FLAGS=/nologo /codepage:65001 /optimize+"
 set "SENSORS=src\Battery.cs src\Bluetooth.cs src\Logitech.cs"
 "%CSC%" %FLAGS% /out:bin\BatteryTests.exe %SENSORS% tests\BatteryTests.cs
 if errorlevel 1 exit /b 1
 bin\BatteryTests.exe
 if errorlevel 1 exit /b 1
-"%CSC%" %FLAGS% /out:bin\MakeIcon.exe %SENSORS% src\Art.cs tools\MakeIcon.cs
+"%CSC%" %FLAGS% /main:StudioTests /out:bin\StudioTests.exe src\*.cs tests\StudioTests.cs
+if errorlevel 1 exit /b 1
+bin\StudioTests.exe
+if errorlevel 1 exit /b 1
+"%CSC%" %FLAGS% /out:bin\MakeIcon.exe %SENSORS% src\Appearance.cs src\Art.cs tools\MakeIcon.cs
 if errorlevel 1 exit /b 1
 bin\MakeIcon.exe
 if errorlevel 1 exit /b 1

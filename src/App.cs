@@ -9,13 +9,17 @@ using Microsoft.Win32;
 using System.Reflection;
 [assembly: AssemblyTitle("Mouse Battery")]
 [assembly: AssemblyProduct("Mouse Battery")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 [assembly: AssemblyDescription("Индикатор заряда мыши для Windows")]
 
 class BatteryWindow : Form
 {
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run", Product = "MouseBattery";
     readonly NotifyIcon tray = new NotifyIcon();
+    Studio studio;
+    bool openSettingsOnLoad, fullView;
+    readonly ToolStripMenuItem compactMenu = new ToolStripMenuItem("Компактный интерфейс");
+    readonly ToolStripMenuItem studioMenu = new ToolStripMenuItem("Полный интерфейс");
     bool overflow;
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly ToolStripMenuItem launchItem = new ToolStripMenuItem("Запуск с Windows");
@@ -57,6 +61,9 @@ class BatteryWindow : Form
     public BatteryWindow(EventWaitHandle signal)
     {
         reopen = signal;
+        AppTheme.Init(Settings);
+        AppTheme.Style(menu);
+        AppTheme.Changed += OnAppearance;
         Text = "Mouse Battery";
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
@@ -68,10 +75,23 @@ class BatteryWindow : Form
         ClientSize = new Size((int)Math.Round(Art.W * zoom), (int)Math.Round(Art.H * zoom));
         using (var path = Art.Box(0, 0, Width, Height, 15 * zoom))
             Region = new Region(path);
-        menu.Items.Add("Показать заряд", null, delegate
+        try
         {
-            Reveal();
-        });
+            fullView = Convert.ToInt32(Registry.GetValue(Settings, "FullInterface", 0)) == 1;
+        }
+        catch { }
+        menu.Items.Add(compactMenu);
+        menu.Items.Add(studioMenu);
+        menu.Items.Add(new ToolStripSeparator());
+        compactMenu.Click += delegate
+        {
+            SetView(false);
+        };
+        studioMenu.Click += delegate
+        {
+            SetView(true);
+        };
+        UpdateMenu();
         menu.Items.Add(choose);
         try
         {
@@ -106,6 +126,7 @@ class BatteryWindow : Form
             catch { }
             Display(reading);
         };
+        menu.Items.Add(AppTheme.MenuItem());
         menu.Items.Add(pinItem);
         menu.Items.Add(hideItem);
         menu.Items.Add(launchItem);
@@ -140,20 +161,24 @@ class BatteryWindow : Form
         {
             if (e.Button == MouseButtons.Left)
             {
-                if (Visible)
-                    Hide();
-                else
-                    Reveal();
+                ToggleView();
             }
         };
         IntPtr handle = Handle;
         SelectTray();
         SchedulePlacement();
         clock.Interval = 500;
+        int themeTicks = 0;
         clock.Tick += delegate
         {
+            if (++themeTicks >= 4)
+            {
+                themeTicks = 0;
+                if (AppTheme.Mode == 0)
+                    AppTheme.Refresh();
+            }
             if (reopen.WaitOne(0))
-                Reveal();
+                ShowPreferred();
             if (!placing && delay > 0 && --delay == 0)
                 PlaceIcon();
             if (++ticks >= 30)
@@ -182,10 +207,7 @@ class BatteryWindow : Form
         {
             if (m.LParam.ToInt32() == 0x202)
             {
-                if (Visible)
-                    Hide();
-                else
-                    Reveal();
+                ToggleView();
             }
             if (m.LParam.ToInt32() == 0x205)
             {
@@ -324,6 +346,14 @@ class BatteryWindow : Form
         option.Checked = id == preferred;
         option.Click += delegate
         {
+            if (preferred != id && studio != null && !studio.IsDisposed)
+            {
+                studio.Show();
+                studio.Activate();
+                studio.Close();
+                if (studio != null && !studio.IsDisposed)
+                    return;
+            }
             preferred = id;
             try
             {
@@ -358,7 +388,8 @@ class BatteryWindow : Form
             List<Reading> list;
             try
             {
-                list = Sensors.Poll();
+                lock (Sensors.Channel)
+                    list = Sensors.Poll();
             }
             catch { list = new List<Reading> { new Reading("", "Ошибка чтения") }; }
             if (stopped)
@@ -374,10 +405,23 @@ class BatteryWindow : Form
                     var result = Current();
                     if (result.Summary != reading.Summary || result.Key != reading.Key)
                         Display(result);
+                    if (openSettingsOnLoad)
+                    {
+                        openSettingsOnLoad = false;
+                        if (reading.Name == "LAMZU Maya X")
+                            OpenStudio();
+                        else
+                            Reveal();
+                    }
                 });
             }
             catch (InvalidOperationException) { }
         });
+    }
+    void OnAppearance()
+    {
+        BackColor = AppTheme.Paper;
+        Invalidate();
     }
     static bool IsLight()
     {
@@ -392,6 +436,8 @@ class BatteryWindow : Form
     void Display(Reading r)
     {
         reading = r;
+        if (studio != null && !studio.IsDisposed)
+            studio.UpdateBattery(r);
         tray.Text = r.Summary;
         AccessibleName = r.Summary;
         Icon old = badge;
@@ -408,8 +454,98 @@ class BatteryWindow : Form
             old.Dispose();
         Invalidate();
     }
+    bool HasStudio
+    {
+        get
+        {
+            return studio != null && !studio.IsDisposed;
+        }
+    }
+    bool Compatible
+    {
+        get
+        {
+            return reading.Name == "LAMZU Maya X" && !String.IsNullOrEmpty(reading.Key);
+        }
+    }
+    void UpdateMenu()
+    {
+        compactMenu.Checked = !fullView;
+        studioMenu.Checked = fullView;
+    }
+    void SetView(bool full)
+    {
+        if (full && !HasStudio && !Compatible)
+        {
+            MessageBox.Show(this, "Полный интерфейс доступен для LAMZU Maya X. Подключите мышь и выберите её в меню трея.", "Mouse Battery");
+            return;
+        }
+        if (full != fullView && !StoreOption("FullInterface", full))
+            return;
+        fullView = full;
+        openSettingsOnLoad = false;
+        UpdateMenu();
+        ShowPreferred();
+    }
+    void ToggleView()
+    {
+        if (Visible)
+        {
+            Hide();
+            return;
+        }
+        if (HasStudio && studio.Visible && studio.WindowState != FormWindowState.Minimized)
+        {
+            studio.Stash();
+            return;
+        }
+        ShowPreferred();
+    }
+    void ShowPreferred()
+    {
+        if (fullView && (HasStudio || Compatible))
+        {
+            OpenStudio();
+            return;
+        }
+        if (fullView && busy && reading.Status == "Поиск мыши…")
+        {
+            openSettingsOnLoad = true;
+            return;
+        }
+        Reveal();
+    }
+    void OpenStudio()
+    {
+        if (!HasStudio)
+        {
+            if (!Compatible)
+            {
+                Reveal();
+                return;
+            }
+            studio = new Studio(reading);
+            studio.CompactRequested = delegate
+            {
+                SetView(false);
+            };
+            studio.FormClosed += delegate
+            {
+                studio = null;
+                RefreshBattery();
+            };
+        }
+        Hide();
+        studio.WindowState = FormWindowState.Normal;
+        studio.Show();
+        studio.Activate();
+        studio.BringToFront();
+        RefreshBattery();
+    }
     public void Reveal()
     {
+        if (HasStudio && studio.Visible)
+            studio.Stash();
         if (!Visible)
         {
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -428,8 +564,12 @@ class BatteryWindow : Form
     int Hit(Point pt)
     {
         float x = pt.X / zoom, y = pt.Y / zoom;
-        if (x > 338 && y < 52)
+        if (x >= 300 && x < 341 && y < 52)
+            return 8;
+        if (x >= 341 && y < 52)
             return 1;
+        if (y >= 317 && y < 361 && x >= 22 && x <= 374)
+            return 7;
         if (x < 275 && y > 205 && y < 241)
             return 4;
         if (x < 275 && y >= 241 && y < 277)
@@ -485,8 +625,12 @@ class BatteryWindow : Form
             TogglePin();
         if (target == 5)
             ToggleMinimize();
+        if (target == 8)
+            AppTheme.Show(this, (int)(212 * zoom), (int)(47 * zoom));
         if (target == 6)
             TaskbarSettings();
+        if (target == 7)
+            SetView(true);
     }
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
@@ -504,6 +648,14 @@ class BatteryWindow : Form
     }
     void Quit()
     {
+        if (studio != null && !studio.IsDisposed)
+        {
+            if (!studio.Visible)
+                studio.Show();
+            studio.Close();
+            if (studio != null && !studio.IsDisposed)
+                return;
+        }
         exiting = true;
         Close();
         Application.ExitThread();
@@ -523,6 +675,7 @@ class BatteryWindow : Form
         if (disposing && !stopped)
         {
             stopped = true;
+            AppTheme.Changed -= OnAppearance;
             clock.Dispose();
             if (overflow && IsHandleCreated)
                 Overflow.Remove(Handle);
@@ -553,8 +706,9 @@ class BatteryWindow : Form
             Application.SetCompatibleTextRenderingDefault(false);
             using (var window = new BatteryWindow(show))
             {
-                if (!hidden)
-                    window.Reveal();
+                window.openSettingsOnLoad = Array.IndexOf(args, "--settings") >= 0;
+                if (!hidden && !window.openSettingsOnLoad)
+                    window.ShowPreferred();
                 Application.Run();
             }
         }
