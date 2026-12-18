@@ -12,6 +12,9 @@ using System.Linq;
 public class Reading
 {
     public readonly string Name, Link, Status, Key;
+    internal string[] Interfaces = new string[0];
+    internal string Source = "";
+    internal bool MayaEditor;
     public readonly int Percent;
     public readonly bool Charging;
     public bool Low
@@ -338,20 +341,34 @@ public static partial class Sensors
             try
             {
                 Reading r = null;
+                string source = "HID";
                 foreach (string p in m.paths)
                 {
                     var v = Query83(m, p);
                     if (v != null)
+                    {
                         r = v;
+                        r.MayaEditor = p.Contains("vid_373e&pid_001c&") || p.Contains("vid_373e&pid_001d&") || p.Contains("vid_373e&pid_001e&");
+                        source = "HID · 0x83";
+                    }
                     if (r != null && r.Percent >= 0)
                         break;
                 }
                 if (r == null && m.level >= 0 && (!m.bt || m.connected))
+                {
                     r = Reading.Level(m.name, m.id, m.link, m.level, null);
+                    source = "Windows";
+                }
                 if (r == null && m.bt && m.connected)
+                {
                     r = BluetoothLevel(m);
+                    if (r != null) source = "Bluetooth LE";
+                }
                 if (r == null)
+                {
                     r = Logitech(m);
+                    if (r != null) source = "Logitech HID++";
+                }
                 if (r == null)
                     foreach (string p in m.paths)
                     {
@@ -361,12 +378,14 @@ public static partial class Sensors
                     }
                 if (r != null)
                 {
+                    r.Interfaces = m.paths.ToArray();
+                    r.Source = source;
                     results.Add(r);
                     continue;
                 }
                 m.keyboard = m.keyboard && m.paths.Any(p => p.Contains("&mi_00"));
-                if (!m.keyboard && m.name != "Мышь")
-                    results.Add(new Reading(m.link, "Заряд недоступен", -1, false, m.name, m.id));
+                if (!m.keyboard && m.paths.Count != 0 && (!m.bt || m.connected))
+                    results.Add(new Reading(m.link, "Заряд недоступен", -1, false, m.name, m.id) { Interfaces = m.paths.ToArray() });
             }
             catch (Exception) { results.Add(new Reading(m.link, "Нет ответа", -1, false, m.name, m.id)); }
         }

@@ -190,6 +190,24 @@ class StudioTests
         Reject(() => dev.Save(old, changed, false), "failed readback");
         model.fail = true;
         Reject(() => dev.Save(old, changed, false), "device error");
+        var mouse = new Reading("USB", "", -1, false, "Receiver", "a");
+        mouse.Interfaces = new[] { @"\\?\hid#vid_1532&pid_1234&mi_00" };
+        Check(MouseInfo.Hardware(mouse) == "1532:1234", "USB hardware code");
+        Check(MouseInfo.Family(mouse) == "Razer", "Razer receiver");
+        mouse.Interfaces = new[] { @"hid#vid&0002046d&pid&b023" };
+        Check(MouseInfo.Hardware(mouse) == "046D:B023", "Bluetooth hardware code");
+        Check(MouseInfo.Family(mouse) == "Logitech", "Bluetooth brand");
+        Check(MouseInfo.Family(Reading.Level("MX Master 3S", "", "", 45, false)) == "Logitech MX", "MX");
+        Check(MouseInfo.Family(Reading.Level("PRO X SUPERLIGHT", "", "", 45, false)) == "Logitech G", "G");
+        Check(!Reading.Level("LAMZU Maya X", "", "", 45, false).MayaEditor, "name alone cannot unlock editor");
+        var raw = new MouseInput();
+        raw.Count(1 | 256, 0, true);
+        raw.Count(2 | 512, 0, false);
+        raw.Count(1024, -120, false);
+        Check(raw.Clicks[0] == 1 && raw.Clicks[4] == 1 && raw.Moves == 1, "raw buttons");
+        Check(raw.Wheel == 120, "wheel");
+        raw.Select(new string[0]);
+        Check(raw.Wheel == 0 && raw.Clicks.Sum() == 0 && raw.Moves == 0, "change device");
         Console.WriteLine(checks + " studio tests passed.");
     }
 }

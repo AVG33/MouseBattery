@@ -17,6 +17,7 @@ internal sealed partial class Studio
             return p;
         }
     }
+    internal Action DetailsRequested;
     void BuildHeader()
     {
         surface.MouseDown += delegate (object sender, MouseEventArgs e)
@@ -80,6 +81,10 @@ internal sealed partial class Studio
         theme.Click+=delegate{AppTheme.Show(theme,theme.Width/2,theme.Height+3);};
         var options = new ContextMenuStrip();
         AppTheme.Style(options);
+        options.Items.Add("Устройство и тест кнопок", null, delegate
+        {
+            if (DetailsRequested != null) DetailsRequested();
+        });
         options.Items.Add("Сопряжение…", null, delegate
         {
             OpenPair();

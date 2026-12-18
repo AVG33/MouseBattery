@@ -9,7 +9,7 @@ using Microsoft.Win32;
 using System.Reflection;
 [assembly: AssemblyTitle("Mouse Battery")]
 [assembly: AssemblyProduct("Mouse Battery")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 [assembly: AssemblyDescription("Индикатор заряда мыши для Windows")]
 
 partial class BatteryWindow : Form
@@ -17,6 +17,7 @@ partial class BatteryWindow : Form
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run", Product = "MouseBattery";
     readonly NotifyIcon tray = new NotifyIcon();
     Studio studio;
+    Studio.DeviceWindow details;
     bool openSettingsOnLoad, fullView;
     readonly ToolStripMenuItem compactMenu = new ToolStripMenuItem("Компактный интерфейс");
     readonly ToolStripMenuItem studioMenu = new ToolStripMenuItem("Полный интерфейс");
@@ -82,6 +83,7 @@ partial class BatteryWindow : Form
         catch { }
         menu.Items.Add(compactMenu);
         menu.Items.Add(studioMenu);
+        menu.Items.Add("Устройство и тест кнопок", null, delegate { OpenDetails(); });
         menu.Items.Add(new ToolStripSeparator());
         compactMenu.Click += delegate
         {
@@ -351,6 +353,7 @@ partial class BatteryWindow : Form
         option.Checked = id == preferred;
         option.Click += delegate
         {
+            bool showingFull = fullView && ((details != null && details.Visible) || (HasStudio && studio.Visible));
             if (preferred != id && studio != null && !studio.IsDisposed)
             {
                 studio.Show();
@@ -366,6 +369,7 @@ partial class BatteryWindow : Form
             }
             catch { }
             Display(Current());
+            if (showingFull) OpenStudio();
             RefreshBattery();
         };
         choose.DropDownItems.Add(option);
@@ -408,15 +412,13 @@ partial class BatteryWindow : Form
                         return;
                     found = list;
                     var result = Current();
-                    if (result.Summary != reading.Summary || result.Key != reading.Key)
+                    if (result.Summary != reading.Summary || result.Key != reading.Key || result.Name != reading.Name ||
+                        result.Source != reading.Source || !result.Interfaces.SequenceEqual(reading.Interfaces))
                         Display(result);
                     if (openSettingsOnLoad)
                     {
                         openSettingsOnLoad = false;
-                        if (reading.Name == "LAMZU Maya X")
-                            OpenStudio();
-                        else
-                            Reveal();
+                        OpenStudio();
                     }
                 });
             }
@@ -441,6 +443,7 @@ partial class BatteryWindow : Form
     void Display(Reading r)
     {
         reading = r;
+        if (details != null) details.UpdateReading(r);
         if (studio != null && !studio.IsDisposed)
             studio.UpdateBattery(r);
         tray.Text = r.Summary;
@@ -470,7 +473,7 @@ partial class BatteryWindow : Form
     {
         get
         {
-            return reading.Name == "LAMZU Maya X" && !String.IsNullOrEmpty(reading.Key);
+            return reading.MayaEditor && !String.IsNullOrEmpty(reading.Key);
         }
     }
     void UpdateMenu()
@@ -480,11 +483,6 @@ partial class BatteryWindow : Form
     }
     void SetView(bool full)
     {
-        if (full && !HasStudio && !Compatible)
-        {
-            MessageBox.Show(this, "Полный интерфейс доступен для LAMZU Maya X. Подключите мышь и выберите её в меню трея.", "Mouse Battery");
-            return;
-        }
         if (full != fullView && !StoreOption("FullInterface", full))
             return;
         fullView = full;
@@ -494,6 +492,11 @@ partial class BatteryWindow : Form
     }
     void ToggleView()
     {
+        if (details != null && details.Visible && details.WindowState != FormWindowState.Minimized)
+        {
+            details.Hide();
+            return;
+        }
         if (Visible)
         {
             Hide();
@@ -508,7 +511,7 @@ partial class BatteryWindow : Form
     }
     void ShowPreferred()
     {
-        if (fullView && (HasStudio || Compatible))
+        if (fullView && (HasStudio || Compatible || reading.Status != "Поиск мыши…"))
         {
             OpenStudio();
             return;
@@ -520,16 +523,32 @@ partial class BatteryWindow : Form
         }
         Reveal();
     }
+    void OpenDetails()
+    {
+        Hide();
+        if (HasStudio && studio.Visible) studio.Stash();
+        if (details == null)
+        {
+            details = new Studio.DeviceWindow(reading, delegate { SetView(false); }, OpenStudio, RefreshBattery);
+            details.FormClosed += delegate { details = null; };
+        }
+        details.WindowState = FormWindowState.Normal;
+        details.Show();
+        details.Activate();
+        RefreshBattery();
+    }
     void OpenStudio()
     {
+        if (!Compatible && (!HasStudio || studio.SafeToRestart))
+        {
+            OpenDetails();
+            return;
+        }
+        if (details != null) details.Hide();
         if (!HasStudio)
         {
-            if (!Compatible)
-            {
-                Reveal();
-                return;
-            }
             studio = new Studio(reading);
+            studio.DetailsRequested = OpenDetails;
             studio.CompactRequested = delegate
             {
                 SetView(false);
@@ -549,6 +568,7 @@ partial class BatteryWindow : Form
     }
     public void Reveal()
     {
+        if (details != null) details.Hide();
         if (HasStudio && studio.Visible)
             studio.Stash();
         if (!Visible)
@@ -684,6 +704,7 @@ partial class BatteryWindow : Form
         if (disposing && !stopped)
         {
             stopped = true;
+            if (details != null) details.Dispose();
             AppTheme.Changed -= OnAppearance;
             AppTheme.OpenUpdates = null;
             clock.Dispose();
