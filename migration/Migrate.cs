@@ -9,8 +9,8 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Windows.Forms;
 
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 [assembly: AssemblyDescription("One-time upgrade from Battery 1.x to the native Windows x64 application")]
 #if MOUSE
 [assembly: AssemblyProduct("Mouse Battery migration")]
@@ -109,14 +109,20 @@ internal static class Migrate
             }
             if (automatic)
             {
-                // Remove only the previous 1.x assembly left by its own updater.
+                // Remove only this product's previous 1.x or 2.0.0 backup after handoff.
                 string old = Exe + ".prev-" + args[2];
                 for (int i = 0; i < 10 && File.Exists(old); i++)
                 {
                     try
                     {
-                        var assembly = AssemblyName.GetAssemblyName(old);
-                        if (assembly.Name == Product && assembly.Version.Major == 1) File.Delete(old);
+                        var native = FileVersionInfo.GetVersionInfo(old);
+                        if (native.OriginalFilename == Product + ".exe" && native.FileVersion == "2.0.0")
+                            File.Delete(old);
+                        else
+                        {
+                            var assembly = AssemblyName.GetAssemblyName(old);
+                            if (assembly.Name == Product && assembly.Version.Major == 1) File.Delete(old);
+                        }
                         break;
                     }
                     catch (IOException) { Thread.Sleep(200); }

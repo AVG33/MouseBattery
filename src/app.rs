@@ -20,6 +20,7 @@ pub enum Event {
     Profile(Res<Profile>),
     Macro(Res<(u8, Vec<u8>)>),
     Check(Res<Option<update::Asset>>),
+    Downloaded(Res<Vec<u8>>),
     Installed(Res<()>),
 }
 pub type Hits = Vec<(i32, i32, i32, i32, String)>;
@@ -63,6 +64,9 @@ pub struct App {
     pub signal: Handle,
     pub check: Instant,
     pub auto: bool,
+    auto_install: bool,
+    downloading: bool,
+    staged: Option<Vec<u8>>,
     pub checking: bool,
     pub installing: bool,
     pub update: Option<update::Asset>,
@@ -120,6 +124,9 @@ impl App {
                 signal,
                 check: Instant::now() + Duration::from_secs(8),
                 auto: value("AutoCheck", 1) != 0,
+                auto_install: value("AutoInstall", 1) != 0,
+                downloading: false,
+                staged: None,
                 checking: false,
                 installing: false,
                 update: None,
@@ -217,8 +224,59 @@ impl App {
             let _ = tx.send(Event::List(hid::poll()));
         });
     }
+    fn begin_install(&mut self, asset: update::Asset, bytes: Option<Vec<u8>>) {
+        self.installing = true;
+        self.update_msg = "Проверяем и устанавливаем…".into();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let result = bytes
+                .map_or_else(|| update::download(&asset), Ok)
+                .and_then(|b| update::apply(&asset, &b));
+            let _ = tx.send(Event::Installed(result));
+        });
+        self.refresh();
+    }
+    fn auto_enabled(&self) -> bool {
+        self.auto && self.auto_install && !self.preview
+    }
+    fn automatic_update(&mut self) {
+        if self.update.is_none()
+            || self.installing
+            || self.downloading
+            || self.checking
+            || !idle(
+                self.auto_enabled(),
+                self.visible(),
+                !self.menu.is_empty(),
+                self.busy || self.pending_open,
+                self.editor.dirty() || !self.edit.is_empty(),
+            )
+        {
+            return;
+        }
+        let asset = self.update.as_ref().unwrap().clone();
+        if let Some(bytes) = self.staged.take() {
+            self.begin_install(asset, Some(bytes));
+        } else {
+            self.downloading = true;
+            self.update_msg = format!("Скачиваем версию {}…", asset.version);
+            let tx = self.tx.clone();
+            thread::spawn(move || {
+                let _ = tx.send(Event::Downloaded(update::download(&asset)));
+            });
+        }
+    }
+    fn update_failed(&mut self, e: String) {
+        self.staged = None;
+        self.update = None;
+        self.check = Instant::now() + Duration::from_secs(3600);
+        self.update_msg = e;
+        if !self.visible() {
+            self.tray("Не удалось обновить программу. Подробности в меню «Обновления».")
+        }
+    }
     fn updates(&mut self) {
-        if self.installing || self.checking {
+        if self.installing || self.checking || self.downloading {
             return;
         }
         self.checking = true;
@@ -269,7 +327,8 @@ impl App {
                             Err(e) => self.update_msg = e,
                             Ok(asset) => {
                                 if let Some(a) = &asset {
-                                    if self.view != Update
+                                    if !self.auto_enabled()
+                                        && self.view != Update
                                         && self.update.as_ref().map(|b| &b.version)
                                             != Some(&a.version)
                                     {
@@ -282,18 +341,31 @@ impl App {
                                 } else {
                                     self.update_msg = "Установлена последняя версия".into()
                                 }
+                                self.staged = None;
                                 self.update = asset;
                             }
+                        }
+                    }
+                    Event::Downloaded(r) => {
+                        self.downloading = false;
+                        match r {
+                            Ok(bytes) => {
+                                if self.auto_enabled() {
+                                    self.staged = Some(bytes);
+                                    self.update_msg =
+                                        "Готово к установке после закрытия окна.".into();
+                                } else {
+                                    self.update_msg = "Автоустановка отключена.".into();
+                                }
+                            }
+                            Err(e) => self.update_failed(e),
                         }
                     }
                     Event::Installed(r) => {
                         self.installing = false;
                         match r {
                             Ok(()) => self.quit(true),
-                            Err(e) => {
-                                self.update = None;
-                                self.update_msg = e
-                            }
+                            Err(e) => self.update_failed(e),
                         }
                     }
                     Event::Profile(r) => {
@@ -315,6 +387,7 @@ impl App {
                 }
                 self.refresh()
             }
+            self.automatic_update();
             if Instant::now() >= self.next {
                 self.poll()
             }
@@ -416,7 +489,7 @@ impl App {
                 Studio => (1064, 688),
                 Device => (760, 504),
                 Pair => (460, 358),
-                Update => (392, 267),
+                Update => (392, 332),
             };
             let area = area();
             let aw = area.right - area.left;
@@ -774,9 +847,37 @@ impl App {
                     self.auto,
                     true,
                 );
-                c.button("back", "Закрыть", 22, 208, 112, 39, false);
+                c.switch(
+                    "autoinstall",
+                    "Скачивать и устанавливать автоматически",
+                    24,
+                    214,
+                    348,
+                    self.auto_install,
+                    true,
+                );
+                c.label(
+                    if !self.auto {
+                        "Фоновая проверка отключена."
+                    } else if !self.auto_install {
+                        "Программа уведомит о новой версии."
+                    } else if self.editor.dirty() {
+                        "Сохраните изменения перед обновлением."
+                    } else {
+                        "Установка в трее после закрытия окна."
+                    },
+                    24,
+                    232,
+                    348,
+                    32,
+                    12,
+                    c.muted,
+                    false,
+                    false,
+                );
+                c.button("back", "Закрыть", 22, 273, 112, 39, false);
                 c.button(
-                    if self.installing || self.checking {
+                    if self.installing || self.checking || self.downloading {
                         ""
                     } else {
                         "upgrade"
@@ -787,7 +888,7 @@ impl App {
                         .map(|a| format!("Обновить до {}", a.version))
                         .unwrap_or_else(|| "Проверить ещё раз".into()),
                     144,
-                    208,
+                    273,
                     226,
                     39,
                     true,
@@ -962,19 +1063,33 @@ impl App {
                 }
                 self.show(Update)
             }
-            "auto" => {
-                self.auto = !self.auto;
-                store("AutoCheck", self.auto as _);
+            "auto" | "autoinstall" => {
+                let (name, val) = if id == "auto" {
+                    ("AutoCheck", !self.auto)
+                } else {
+                    ("AutoInstall", !self.auto_install)
+                };
+                if !store(name, val as u32) {
+                    self.update_msg = "Не удалось сохранить настройку.".into();
+                } else {
+                    if id == "auto" {
+                        self.auto = val;
+                    } else {
+                        self.auto_install = val;
+                    }
+                    if !self.auto_enabled() && self.staged.take().is_some() {
+                        self.update_msg = "Обновление доступно по кнопке.".into();
+                    }
+                }
             }
             "upgrade" => {
+                if self.downloading || self.checking {
+                    return;
+                }
                 if let Some(a) = self.update.clone() {
                     if self.leave() {
-                        self.installing = true;
-                        self.update_msg = "Проверяем и устанавливаем…".into();
-                        let tx = self.tx.clone();
-                        thread::spawn(move || {
-                            let _ = tx.send(Event::Installed(update::install(&a)));
-                        });
+                        let bytes = self.staged.take();
+                        self.begin_install(a, bytes);
                     }
                 } else {
                     self.updates()
@@ -1321,5 +1436,23 @@ pub fn run(args: Vec<String>) {
         });
         DestroyWindow(popup);
         DestroyWindow(h);
+    }
+}
+fn idle(enabled: bool, visible: bool, menu: bool, busy: bool, dirty: bool) -> bool {
+    enabled && !visible && !menu && !busy && !dirty
+}
+#[test]
+fn automatic_update_guards() {
+    for mask in 0..32 {
+        assert_eq!(
+            idle(
+                mask & 1 != 0,
+                mask & 2 != 0,
+                mask & 4 != 0,
+                mask & 8 != 0,
+                mask & 16 != 0
+            ),
+            mask == 1
+        );
     }
 }

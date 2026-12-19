@@ -154,9 +154,9 @@ fn parse(b: &[u8]) -> Res<Option<Asset>> {
     if version(v).ok_or(e)? <= version(VERSION).unwrap() {
         return Ok(None);
     }
-    let path = format!("/AVG33/{PRODUCT}/releases/download/v{v}/{PRODUCT}.exe");
+    let path = format!("/AVG33/{PRODUCT}/releases/download/v{v}/{PRODUCT}-x64.exe");
     for a in r["assets"].as_array().ok_or(e)? {
-        if a["name"] != format!("{PRODUCT}.exe")
+        if a["name"] != format!("{PRODUCT}-x64.exe")
             || a["state"] != "uploaded"
             || a["browser_download_url"] != format!("https://github.com{path}")
         {
@@ -246,11 +246,12 @@ fn verify(a: &Asset, b: &[u8]) -> Res<()> {
         "Неверная версия или контрольная сумма EXE",
     )
 }
-pub fn install(a: &Asset) -> Res<()> {
+pub fn download(a: &Asset) -> Res<Vec<u8>> {
     let bytes = request("github.com", &a.path, a.size, 3)?;
-    apply(a, &bytes)
+    verify(a, &bytes)?;
+    Ok(bytes)
 }
-fn apply(a: &Asset, bytes: &[u8]) -> Res<()> {
+pub fn apply(a: &Asset, bytes: &[u8]) -> Res<()> {
     use std::{io::Write, os::windows::fs::OpenOptionsExt};
     verify(a, bytes)?;
     let mut guid = unsafe { zeroed() };
@@ -350,4 +351,25 @@ fn validate_binary() {
     assert!(verify(&a, &b).is_ok());
     b[0] = 0;
     assert!(verify(&a, &b).is_err());
+}
+#[test]
+fn native_only() {
+    let mut release =
+        serde_json::json!({"tag_name":"v3.0.0","draft":false,"prerelease":false,"assets":[]});
+    for suffix in ["", "-x64"] {
+        let name = format!("{PRODUCT}{suffix}.exe");
+        release["assets"].as_array_mut().unwrap().push(serde_json::json!({
+            "name":name, "state":"uploaded","size":4096,
+            "browser_download_url":format!("https://github.com/AVG33/{PRODUCT}/releases/download/v3.0.0/{name}"),
+            "digest":format!("sha256:{}","a".repeat(64))
+        }));
+        let result = parse(release.to_string().as_bytes());
+        if suffix.is_empty() {
+            assert!(result.is_err())
+        } else {
+            assert!(result.unwrap().unwrap().path.ends_with("-x64.exe"))
+        }
+    }
+    release["prerelease"] = true.into();
+    assert!(parse(release.to_string().as_bytes()).is_err());
 }
