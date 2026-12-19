@@ -8,3 +8,5 @@
 *.key
 .env
 /src/mouse.ico
+/target/
+/dist/

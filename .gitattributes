@@ -3,3 +3,5 @@
 *.cmd text eol=crlf
 *.png binary
 *.ico binary
+*.bin binary
+*.rs text eol=lf
