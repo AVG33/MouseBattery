@@ -1,6 +1,14 @@
 use super::*;
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Data {
+    pub local: bool,
+    pub native_macro: bool,
+    pub steel: bool,
+    pub corsair: bool,
+    pub pulsar: u16,
+    pub send_dpi: bool,
+    pub high: bool,
+    pub path: String,
     pub page: Vec<u8>,
     pub desc: Vec<u8>,
     pub mask: u8,
@@ -10,6 +18,16 @@ pub struct Data {
     pub index: usize,
 }
 impl Data {
+    pub fn rates(&self) -> Vec<u8> {
+        if self.high {
+            return vec![8, 4, 2, 1, 32, 64, 128];
+        }
+        [8, 4, 2, 1]
+            .into_iter()
+            .filter(|n| self.mask & (1 << (n - 1)) != 0)
+            .collect()
+    }
+
     pub fn dpi_valid(&self, v: u16) -> bool {
         if !self.page.is_empty() {
             return (400..=12000).contains(&v) && v % 100 == 0;
@@ -167,27 +185,16 @@ impl Device {
             ..Profile::default()
         })
     }
-    fn read(&self, name: &str) -> Res<Profile> {
+    fn read(&self, _name: &str) -> Res<Profile> {
         let rate = self.feature(0x8060);
         let mask = rate
             .and_then(|f| self.ask(f, 0, &[]).ok())
             .map_or(0, |v| v[0]);
-        if [
-            "G304",
-            "G305",
-            "G502",
-            "G703",
-            "G903",
-            "PRO X SUPERLIGHT",
-            "PRO WIRELESS",
-        ]
-        .iter()
-        .any(|x| name.to_uppercase().replace("G ", "G").contains(x))
-        {
-            if let Some(f) = self.feature(0x8100) {
-                if let Ok(p) = self.onboard(f, mask) {
-                    return Ok(p);
-                }
+        // A mouse identified by HID++ can expose profiles under a localized
+        // name. Check its actual memory descriptor, directory and CRC instead.
+        if let Some(f) = self.feature(0x8100) {
+            if let Ok(p) = self.onboard(f, mask) {
+                return Ok(p);
             }
         }
         let mut d = Data {
@@ -278,10 +285,9 @@ pub fn identify(r: &mut Reading) {
                     _ => (),
                 }
             }
-            if r.link != "Bluetooth"
-                && [0x8100, 0x2201, 0x8060]
-                    .iter()
-                    .any(|&id| dev.feature(id).is_some())
+            if [0x8100, 0x2201, 0x8060]
+                .iter()
+                .any(|&id| dev.feature(id).is_some())
             {
                 r.logi = Some((path.clone(), slot))
             }

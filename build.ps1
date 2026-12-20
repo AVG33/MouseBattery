@@ -13,7 +13,7 @@ if(!$PackageOnly){
 }
 if($Migration -or $PackageOnly){
     $exe=Get-Item "dist/$p-x64.exe"
-    if($exe.VersionInfo.OriginalFilename -ne "$p.exe" -or $exe.VersionInfo.FileVersion -ne '2.1.1'){throw 'Expected native 2.1.1'}
+    if($exe.VersionInfo.OriginalFilename -ne "$p.exe" -or $exe.VersionInfo.FileVersion -ne '2.2.0'){throw 'Expected native 2.2.0'}
     $sha=(Get-FileHash $exe.FullName).Hash
     "internal static class Payload {internal const string Sha256 = `"$sha`";}" | Set-Content dist/Payload.cs -Encoding ascii
     $flags=@(if($p -eq 'MouseBattery'){@('/define:MOUSE','/win32icon:mouse.ico')}else{@('/win32icon:pad.ico')})

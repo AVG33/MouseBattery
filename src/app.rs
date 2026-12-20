@@ -191,6 +191,9 @@ impl App {
             || r.logi != self.r.logi;
         let redraw = self.r != r;
         self.r = r;
+        if MOUSE && !self.preview && changed && !local::activate(&self.r) {
+            self.tray("Не удалось включить локальные назначения")
+        }
         if redraw {
             self.tray("")
         }
@@ -248,7 +251,7 @@ impl App {
                 self.auto_enabled(),
                 self.visible(),
                 !self.menu.is_empty(),
-                self.busy || self.pending_open,
+                self.busy || self.pending_open || local::playing(),
                 self.editor.dirty() || !self.edit.is_empty(),
             )
         {
@@ -296,8 +299,9 @@ impl App {
                     Event::List(list) => {
                         self.polling = false;
                         if self.view == Pair && self.visible() {
-                            let receiver =
-                                list.iter().find(|r| !r.maya.is_empty() && r.link != "USB");
+                            let receiver = list
+                                .iter()
+                                .find(|r| original_maya(&r.maya) && r.link != "USB");
                             if receiver.is_none() {
                                 self.pairing = 1
                             } else if self.pairing != 0 {
@@ -370,7 +374,11 @@ impl App {
                     }
                     Event::Profile(r) => {
                         self.busy = false;
+                        let ok = r.is_ok();
                         self.editor.loaded(r);
+                        if ok && MOUSE && !self.preview && !local::activate(&self.r) {
+                            self.editor.fail("Windows не включила назначения кнопок.")
+                        }
                         self.hide_menu();
                         self.edit.clear();
                         if self.editor.key != self.r.key
@@ -640,6 +648,16 @@ impl App {
         ]);
         if self.place == 10 {
             v.push(item("taskbar", "Параметры панели задач…"))
+        }
+        if MOUSE && local::configured(&self.r) {
+            v.insert(
+                4,
+                (
+                    "localToggle".into(),
+                    "Назначения Windows".into(),
+                    value("LocalButtons", 1) != 0,
+                ),
+            );
         }
         v.push(item("quit", "Выйти"));
         self.menu(v)
@@ -964,6 +982,13 @@ impl App {
         }
         match id {
             "" => (),
+            "localToggle" if !self.preview && MOUSE => {
+                if !store("LocalButtons", u32::from(value("LocalButtons", 1) == 0))
+                    || !local::activate(&self.r)
+                {
+                    info(self.h, "Не удалось изменить режим кнопок Windows.")
+                }
+            }
             "quit" => self.quit(false),
             "hide" => self.hide(),
             "minimize" => unsafe {
@@ -1434,6 +1459,13 @@ pub fn run(args: Vec<String>) {
                 a.remove()
             }
         });
+        local::activate(&Reading::missing());
+        for _ in 0..20 {
+            if !local::playing() {
+                break;
+            }
+            wait(10)
+        }
         DestroyWindow(popup);
         DestroyWindow(h);
     }

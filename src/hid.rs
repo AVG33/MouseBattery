@@ -414,6 +414,72 @@ fn ble(key: &str) -> Option<u8> {
         None
     }
 }
+// Aurora 1.0.26, non-Compx models. USB, standard receiver, high-rate receiver.
+const AURORA: &[(&str, &str, [&str; 3])] = &[
+    ("373e", "Maya X", ["001c", "001d", "001e"]),
+    ("37b0", "Tachi", ["0005", "000b", "000c"]),
+    ("37b0", "Inca", ["0009", "000f", "0010"]),
+    ("37b0", "Maya", ["0011", "0013", "0015"]),
+    ("37b0", "Paro", ["0007", "000d", "000e"]),
+    ("37b0", "Thorn", ["0017", "0019", "001b"]),
+    ("37b0", "Thorn V2", ["0021", "0003", "0023"]),
+    ("37b0", "Tachi Lite", ["001c", "", "001e"]),
+    ("37b0", "Maya X V2", ["001f", "", "0016"]),
+    ("37b0", "Atlantis OG Champion", ["0025", "", "0027"]),
+    ("37b0", "Atlantis Mini", ["0028", "002b", "002a"]),
+    ("37b0", "Maya M (54H20)", ["002c", "", "002e"]),
+    ("37b0", "Thorn V2 (54H20)", ["0030", "", "0032"]),
+];
+pub fn aurora(path: &str) -> Option<(&'static str, usize)> {
+    let (prefix, tail) = path.split_once("&pid_")?;
+    let (pid, _) = tail.split_once('&')?;
+    if pid.len() != 4 || (prefix.ends_with("vid_373e") && !path.contains("&mi_02")) {
+        return None;
+    }
+    AURORA.iter().find_map(|(vid, name, pids)| {
+        if !prefix.ends_with(&format!("vid_{vid}")) {
+            return None;
+        }
+        pids.iter()
+            .position(|&id| id == pid)
+            .map(|mode| (*name, mode))
+    })
+}
+pub fn original_maya(path: &str) -> bool {
+    matches!(aurora(path), Some(("Maya X", _)))
+}
+pub fn rates(path: &str) -> Vec<u8> {
+    match aurora(path) {
+        Some((name, 0)) if name.contains("54H20") => vec![8, 4, 2, 1, 32, 64, 128],
+        Some((_, 0)) => vec![8, 4, 2, 1],
+        Some((_, 1)) => vec![2, 1],
+        Some((_, 2)) => vec![2, 1, 32, 64, 128],
+        _ => vec![],
+    }
+}
+#[test]
+fn aurora_ids() {
+    let mut seen = std::collections::HashSet::new();
+    for (vid, name, pids) in AURORA {
+        for (mode, pid) in pids.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
+            let path = format!("hid#vid_{vid}&pid_{pid}&mi_02#test");
+            assert!(seen.insert(path.clone()));
+            assert_eq!(aurora(&path), Some((*name, mode)));
+            assert_eq!(
+                rates(&path).contains(&128),
+                mode == 2 || mode == 0 && name.contains("54H20")
+            );
+        }
+    }
+    for path in [
+        "vid_3554&pid_f50f&mi_02",
+        "vid_37b0&pid_00ff&mi_02",
+        "vid_373e&pid_001d&mi_01",
+        "vid_37b0&pid_001d&mi_02",
+    ] {
+        assert!(aurora(path).is_none())
+    }
+}
 fn supported(p: &str) -> bool {
     let Some((vid, pid)) = p.split_once("&pid_") else {
         return false;
@@ -435,7 +501,9 @@ fn supported(p: &str) -> bool {
     ids.split_whitespace().any(|x| x == pid)
 }
 fn query83(p: &str, r: &mut Reading) -> bool {
-    if !supported(p) || p.contains("vid_373e&pid_001") && !p.contains("&mi_02") {
+    if (!supported(p) && aurora(p).is_none())
+        || p.contains("vid_373e&pid_001") && !p.contains("&mi_02")
+    {
         return false;
     }
     let Some(h) = Hid::open(p, 0xc0000000, false) else {
@@ -451,15 +519,11 @@ fn query83(p: &str, r: &mut Reading) -> bool {
     if !h.set(&cmd) {
         return false;
     }
-    if ["001c", "001d", "001e"]
-        .iter()
-        .any(|id| p.contains(&format!("vid_373e&pid_{id}&")))
-    {
+    if let Some((name, mode)) = aurora(p) {
         r.maya = p.into();
-        r.name = "LAMZU Maya X".into()
-    }
-    if (!r.maya.is_empty() && !p.contains("pid_001c"))
-        || p.contains("pid_a880")
+        r.name = format!("LAMZU {name}");
+        r.link = if mode == 0 { "USB" } else { "2,4 ГГц" }.into();
+    } else if p.contains("pid_a880")
         || p.contains("pid_3854")
         || ["receiver", "dongle", "2.4g"]
             .iter()
@@ -574,7 +638,8 @@ pub fn poll() -> Vec<Reading> {
             }
         }
         if r.maya.is_empty() {
-            super::logi::identify(&mut r)
+            super::logi::identify(&mut r);
+            super::pulsar::battery(&mut r)
         }
         if r.source.is_empty() {
             for p in &paths {
@@ -585,6 +650,11 @@ pub fn poll() -> Vec<Reading> {
             }
         }
         if !r.source.is_empty()
+            || paths.iter().any(|p| {
+                ["1532", "1038", "046d", "1b1c", "3710"]
+                    .iter()
+                    .any(|v| p.contains(&format!("vid_{v}&")))
+            })
             || !paths.is_empty() && !(kb && paths.iter().any(|p| p.contains("&mi_00")))
         {
             out.push(r)

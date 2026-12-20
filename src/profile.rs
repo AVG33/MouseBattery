@@ -74,17 +74,15 @@ pub fn unpack(mut b: &[u8]) -> Res<Steps> {
 }
 impl Profile {
     pub fn hz(&self) -> u16 {
-        if self.g.is_some() {
-            1000 / self.rate.max(1) as u16
-        } else {
-            match self.rate {
-                1 => 1000,
-                2 => 500,
-                32 => 2000,
-                64 => 4000,
-                128 => 8000,
-                _ => 0,
-            }
+        match self.rate {
+            1 => 1000,
+            2 => 500,
+            4 => 250,
+            8 => 125,
+            32 => 2000,
+            64 => 4000,
+            128 => 8000,
+            _ => 0,
         }
     }
     fn validate(&self) -> Res<()> {
@@ -100,7 +98,7 @@ impl Profile {
                 && self.debounce <= 15
                 && (-30..=30).contains(&self.angle)
                 && (!self.track || self.fast),
-            "Параметры Maya X вне диапазона",
+            "Параметры LAMZU вне диапазона",
         )?;
         ensure(
             self.keys.len() == 6 && self.keys.iter().any(|k| k == &[1, 1]),
@@ -116,11 +114,8 @@ impl Maya {
     pub fn open(r: &Reading) -> Res<Self> {
         let path = &r.maya;
         ensure(
-            path.contains("&mi_02")
-                && ["001c", "001d", "001e"]
-                    .iter()
-                    .any(|id| path.contains(&format!("vid_373e&pid_{id}&"))),
-            "Мышь не поддерживает профиль Maya X",
+            aurora(path).is_some(),
+            "Устройство не поддерживает профиль Aurora",
         )?;
         let h = Hid::open(path, 0xc0000000, false)
             .filter(|x| x.vendor())
@@ -160,7 +155,7 @@ impl Maya {
                 }
             }
         }
-        Err("Нет ответа Maya X. Разбудите мышь и закройте Aurora.".into())
+        Err("Нет ответа LAMZU. Разбудите мышь и закройте Aurora.".into())
     }
     fn button(&self, n: u8, id: u8) -> Res<Vec<u8>> {
         let b = self.x(3, 128, 15, &[n, id, 0, 255, 10])?;

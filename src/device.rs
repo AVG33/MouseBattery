@@ -46,20 +46,20 @@ fn family(r: &Reading) -> (&'static str, &'static str) {
         return ("Logitech", "Профили игровых мышей доступны в G HUB.");
     }
     if name.contains("RAZER") || path.contains("vid_1532") {
-        return (
-            "Razer",
-            "Для настройки DPI и кнопок используйте Razer Synapse.",
-        );
+        return ("Razer", "Закройте Synapse перед изменением DPI и частоты.");
     }
     if name.contains("STEELSERIES") || path.contains("vid_1038") {
-        return ("SteelSeries", "Откройте Engine в SteelSeries GG.");
+        return (
+            "SteelSeries",
+            "На совместимых моделях доступна отправка уровней DPI и частоты.",
+        );
     }
     if name.contains("CORSAIR") || path.contains("vid_1b1c") {
         return ("Corsair", "Профили и подсветка доступны в Corsair iCUE.");
     }
     if !r.maya.is_empty() {
         return (
-            "LAMZU Maya X",
+            "LAMZU Aurora",
             "DPI, профили и макросы доступны в настройках мыши.",
         );
     }

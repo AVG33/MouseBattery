@@ -63,7 +63,7 @@ fn key_name(k: u8) -> String {
 fn keys() -> impl Iterator<Item = u8> {
     (4..=49).chain(51..=69).chain(73..=82)
 }
-fn hidkey(v: u32) -> Option<u8> {
+pub fn hidkey(v: u32) -> Option<u8> {
     Some(match v {
         65..=90 => (v - 61) as u8,
         49..=57 => (v - 19) as u8,
@@ -160,6 +160,7 @@ fn binding(v: &[u8], g: bool) -> String {
         return s;
     }
     match v {
+        [254, ..] => "Макрос Windows".into(),
         [] => "Новый макрос".into(),
         [4, m, k] | [128, 2, m, k] => {
             let mut name = String::new();
@@ -226,6 +227,7 @@ fn key_step(k: u8, down: bool) -> (u8, u32) {
 #[derive(Default)]
 pub struct Editor {
     pub key: String,
+    source: Reading,
     pub original: Option<Profile>,
     p: Profile,
     activate: bool,
@@ -259,12 +261,21 @@ impl Editor {
         self.msg = s.into();
         self.error = false
     }
-    fn fail(&mut self, s: &str) {
+    pub fn fail(&mut self, s: &str) {
         self.msg = s.into();
         self.error = true
     }
+    fn matches_device(&self, r: &Reading) -> bool {
+        self.key == r.key
+            && self.source.name == r.name
+            && self.source.maya == r.maya
+            && self.source.logi == r.logi
+    }
     fn maya(&self) -> bool {
         self.p.g.is_none() && self.original.is_some()
+    }
+    fn local(&self) -> bool {
+        self.p.g.as_ref().is_some_and(|d| d.local)
     }
     fn macros(&self) -> bool {
         self.maya() || self.p.g.as_ref().is_some_and(|g| g.macro_ok)
@@ -285,6 +296,7 @@ impl Editor {
                 let key = self.key.clone();
                 *self = Self {
                     key,
+                    source: self.source.clone(),
                     activate: p.n == p.active && p.n != 0,
                     original: Some(p.clone()),
                     p,
@@ -298,7 +310,18 @@ impl Editor {
                     ..Default::default()
                 };
                 self.msg = if let Some(g) = &self.p.g {
-                    if !g.page.is_empty() {
+                    if g.local && !g.page.is_empty() {
+                        "Logitech · DPI и частота в памяти мыши, кнопки и макросы в Windows.".into()
+                    } else if g.corsair {
+                        format!(
+                            "Corsair · активный уровень памяти, 100–{} DPI. Шаг 100.",
+                            g.values[1]
+                        )
+                    } else if g.steel {
+                        format!("Черновик SteelSeries · {}–{} DPI. Значения из мыши не читаются. Проверяйте результат в GG.",g.values[0],g.values[1])
+                    } else if g.local && self.p.dpi.is_empty() && self.p.rate == 0 {
+                        "Кнопки и макросы работают в Windows. Мышь не подтвердила команды DPI и частоты.".into()
+                    } else if !g.page.is_empty() {
                         "Logitech · DPI 400–12 000, шаг 100. Запись экспериментальная.".into()
                     } else if g.values.is_empty() {
                         "Прямое управление частотой HID++.".into()
@@ -385,7 +408,7 @@ impl Editor {
             return;
         }
         if let Some(k) = hidkey(key) {
-            if k >= 224 && !self.maya() {
+            if k >= 224 && !self.maya() && !self.local() {
                 return;
             }
             if down == self.held.contains(&k) {
@@ -400,7 +423,7 @@ impl Editor {
         }
     }
     pub fn mouse_event(&mut self, m: u32, w: usize) {
-        if !self.maya() {
+        if !self.maya() && !self.local() {
             return;
         }
         if m == WM_MOUSEWHEEL {
@@ -431,14 +454,20 @@ impl Editor {
     }
     fn inserts(&self) -> Vec<(String, Steps)> {
         let mut v = vec![("Пауза".into(), vec![(32, self.ms)])];
-        if self.maya() {
+        if self.maya() || self.local() {
             for i in 0..5 {
                 v.push((BUTTONS[i].into(), vec![(1, 1 << i), (1, 0)]))
             }
             v.push(("Прокрутка вверх".into(), vec![(16, 1)]));
             v.push(("Прокрутка вниз".into(), vec![(16, 255)]))
         }
-        for k in keys().chain(224..if self.maya() { 232 } else { 224 }) {
+        for k in keys().chain(
+            224..if self.maya() || self.local() {
+                232
+            } else {
+                224
+            },
+        ) {
             v.push((key_name(k), vec![key_step(k, true), key_step(k, false)]))
         }
         v
@@ -485,9 +514,11 @@ impl App {
         let e = &self.editor;
         let p = &e.p;
         let r = &self.r;
-        let available = !self.busy && e.key == r.key && e.original.is_some();
+        let available = !self.busy && e.matches_device(r) && e.original.is_some();
         let maya = available && e.maya();
         let g = p.g.is_some();
+        let fusion = available && p.g.as_ref().is_some_and(|d| d.pulsar != 0);
+        let steel = available && p.g.as_ref().is_some_and(|d| d.steel);
         let mac = available && e.macros();
         let dpi = available && !p.dpi.is_empty();
         c.device(r.pct.is_some(), -1, 12, 116, 73);
@@ -584,7 +615,7 @@ impl App {
         c.pick(
             "stage",
             &if dpi {
-                if let Some(d) = &p.g {
+                if let Some(d) = p.g.as_ref().filter(|d| !d.steel && d.pulsar == 0) {
                     format!("Уровень {}", d.index + 1)
                 } else {
                     format!("{} из {}", p.stage + 1, p.dpi.len())
@@ -595,10 +626,10 @@ impl App {
             143,
             160,
             107,
-            maya,
+            maya || fusion || steel,
         );
         c.button(
-            enabled("minus", maya && p.dpi.len() > 1),
+            enabled("minus", (maya || fusion || steel) && p.dpi.len() > 1),
             "−",
             259,
             158,
@@ -607,7 +638,10 @@ impl App {
             false,
         );
         c.button(
-            enabled("plus", maya && p.dpi.len() < 6),
+            enabled(
+                "plus",
+                (maya || fusion) && p.dpi.len() < 6 || steel && p.dpi.len() < 5,
+            ),
             "+",
             300,
             158,
@@ -674,7 +708,9 @@ impl App {
         let hz = p.hz();
         c.pick(
             "rate",
-            &if p.rate == 0 {
+            &if steel && p.rate == 0 {
+                "Выбрать".into()
+            } else if p.rate == 0 {
                 String::new()
             } else {
                 format!("{hz} Гц")
@@ -685,7 +721,7 @@ impl App {
             maya || available
                 && p.g
                     .as_ref()
-                    .is_some_and(|d| d.mask.count_ones() > 1 && p.rate != 0),
+                    .is_some_and(|d| d.mask.count_ones() > 1 && (p.rate != 0 || steel)),
         );
         c.pick(
             "lift",
@@ -732,10 +768,10 @@ impl App {
                 false,
             )
         }
-        c.label(if maya{"Для 20K FPS включите High Speed. Высокая частота опроса ускоряет разряд."}else{"Серые параметры недоступны. Скорость курсора и прокрутка находятся в меню «Устройство»."},38,529,296,62,13,c.muted,false,false);
+        c.label(if steel{"Черновик. Изменение DPI заменит весь список уровней. Частота отправляется отдельно."}else if maya{"Для 20K FPS включите High Speed. Высокая частота опроса ускоряет разряд."}else{"Серые параметры недоступны. Скорость курсора и прокрутка находятся в меню «Устройство»."},38,529,296,62,13,c.muted,false,false);
         for i in 0..6 {
             let y = 166 + 48 * i as i32;
-            let name = if maya {
+            let name = if maya || e.local() {
                 BUTTONS[i].into()
             } else {
                 format!("Кнопка {}", i + 1)
@@ -747,7 +783,7 @@ impl App {
                 456,
                 y,
                 185,
-                available && i < p.keys.len(),
+                available && i < p.keys.len() && !(e.local() && i == 0),
             );
             c.button(
                 enabled(&format!("extra{i}"), maya),
@@ -761,7 +797,7 @@ impl App {
         }
         c.rect(383, 460, 298, 129, 11, c.field);
         c.text("Дополнительные действия", 395, 485, 272, 14, c.text, true);
-        c.label(if maya{"Нажмите «…», чтобы назначить сочетание клавиш, повтор макроса или фиксацию DPI. Сохраните один левый щелчок."}else{"Доступны только подтверждённые функции. Для проверки кнопок откройте «Устройство». Сохраните левый щелчок."},395,495,270,84,13,c.muted,false,false);
+        c.label(if maya{"Нажмите «…», чтобы назначить сочетание клавиш, повтор макроса или фиксацию DPI. Сохраните один левый щелчок."}else if e.local(){"Профиль Windows действует на все мыши, пока выбран. Назначения выполняются как щелчки. ЛКМ защищена."}else{"Доступны только подтверждённые функции. Для проверки кнопок откройте «Устройство». Сохраните левый щелчок."},395,495,270,84,13,c.muted,false,false);
         let loaded = mac && e.loaded_slot != 0 && e.loaded_slot == e.slot;
         c.pick(
             "slot",
@@ -896,7 +932,9 @@ impl App {
             9,
             if e.recording { 0x582e36 } else { c.field },
         );
-        let note = if e.recording {
+        let note = if e.recording && g && !e.local() {
+            "Идёт запись клавиш. F12 — стоп.".into()
+        } else if e.recording {
             "Идёт запись. Нажимайте клавиши или кнопки на этом поле. F12 — стоп.".into()
         } else if !mac {
             "Запись макросов недоступна.".into()
@@ -906,6 +944,8 @@ impl App {
                 e.slot,
                 e.steps.len()
             )
+        } else if e.local() {
+            "Клавиши, щелчки и паузы. Макросы работают при запущенной программе.".into()
         } else if g {
             "Клавиши и паузы. Запись в свободный сектор при применении.".into()
         } else {
@@ -936,8 +976,12 @@ impl App {
         );
         c.button("device", "Ввод и Windows", 440, 626, 132, 32, false);
         c.button(
-            enabled("reset", maya),
-            "Сброс профиля",
+            enabled("reset", maya || available && e.local()),
+            if e.local() {
+                "Сброс кнопок"
+            } else {
+                "Сброс профиля"
+            },
             582,
             626,
             144,
@@ -969,13 +1013,14 @@ impl App {
         }
         self.editor = Editor {
             key: self.r.key.clone(),
+            source: self.r.clone(),
             ..Editor::default()
         };
         self.work("Читаю настройки мыши…", move |r| {
             if !r.maya.is_empty() {
                 Maya::open(&r)?.read(n)
             } else {
-                logi::read(&r)
+                local::read(&r)
             }
         })
     }
@@ -1044,7 +1089,11 @@ impl App {
                 e.pending.clear();
                 e.macro_loaded(Ok((1, vec![])))
             } else if id == "saveMacro" {
-                match logi::macro_data(&e.steps) {
+                match if e.local() {
+                    local::macro_data(&e.steps)
+                } else {
+                    logi::macro_data(&e.steps)
+                } {
                     Ok(b) => {
                         e.pending = b;
                         e.initial = e.steps.clone();
@@ -1163,13 +1212,32 @@ impl App {
         }
         if id == "more" {
             let mut v = vec![item("device", "Устройство и тест кнопок")];
-            if !self.r.maya.is_empty() {
+            if self.r.logi.is_some() && self.editor.p.g.as_ref().is_some_and(|d| !d.page.is_empty())
+            {
+                v.push((
+                    "windowsMode".into(),
+                    "Кнопки через Windows".into(),
+                    self.editor.local(),
+                ));
+            }
+            if original_maya(&self.r.maya) {
                 v.push(item("pair", "Сопряжение…"));
                 if self.editor.maya() {
                     v.push(item("factory", "Полный сброс…"))
                 }
             }
             self.menu(v);
+            return;
+        }
+        if id == "windowsMode" && self.r.logi.is_some() {
+            if local::configured(&self.r) {
+                info(
+                    self.h,
+                    "Для возврата к памяти Logitech сначала нажмите «Сброс кнопок» и «Применить».",
+                );
+            } else if self.leave() && local::toggle_mode(&self.r) {
+                self.load(0)
+            }
             return;
         }
         if id == "read" {
@@ -1192,8 +1260,9 @@ impl App {
         if self.editor.original.is_none() || self.editor.key != self.r.key {
             return;
         }
-        if self.editor.maya() && self.r.maya.is_empty()
-            || !self.editor.maya() && self.r.logi.is_none()
+        if !self.editor.matches_device(&self.r)
+            || self.editor.maya() && self.r.maya.is_empty()
+            || !self.editor.maya() && !self.r.maya.is_empty()
         {
             self.editor
                 .fail("Подключение изменилось. Нажмите «Перечитать».");
@@ -1210,6 +1279,14 @@ impl App {
             return;
         }
         let e = &mut self.editor;
+        if id == "reset" && e.local() {
+            e.p.keys = local::defaults();
+            e.pending.clear();
+            e.notice("Чтобы вернуть обычные кнопки, нажмите «Применить».");
+            return;
+        }
+        let local_mode = e.local();
+        let steel = e.p.g.as_ref().is_some_and(|d| d.steel);
         let maya = e.maya();
         let p = &mut e.p;
         let stage = p.stage;
@@ -1237,6 +1314,9 @@ impl App {
                 let v = n.clamp(min, max);
                 match field {
                     "dx" => {
+                        if steel {
+                            p.g.as_mut().unwrap().send_dpi = true;
+                        }
                         p.dpi[stage][0] = v as u16;
                         if !p.separate {
                             p.dpi[stage][1] = v as u16
@@ -1329,12 +1409,9 @@ impl App {
             }
             "rate" => {
                 let rates = if let Some(d) = &p.g {
-                    [8, 4, 2, 1]
-                        .into_iter()
-                        .filter(|n| d.mask & (1 << (n - 1)) != 0)
-                        .collect::<Vec<u8>>()
+                    d.rates()
                 } else {
-                    vec![2, 1, 32, 64, 128]
+                    rates(&self.r.maya)
                 };
                 let v = rates
                     .iter()
@@ -1395,12 +1472,47 @@ impl App {
                 let p = e.p.clone();
                 let old = e.original.clone().unwrap();
                 let activate = e.activate;
-                if old == p && (!activate || p.n == p.active) {
+                if e.pending.is_empty() && old == p && (!activate || p.n == p.active) {
                     e.notice("Нет изменений.");
                     return;
                 }
-                if g&&!question(self.h,"Применить настройки Logitech? Запись экспериментальная. Закройте G HUB, не отключайте мышь. Новый макрос занимает свободный сектор и не удаляется программой."){return}
+                if local_mode && p.keys!=old.keys && !question(self.h,"Сохранить назначения в Windows? Пока эта мышь выбрана и Mouse Battery запущена, они действуют на ВСЕ мыши вне программы. Для отмены нажмите «Сброс кнопок» и «Применить»."){return}
+                if steel && (steel::changed(&old, &p) || p.rate != old.rate) {
+                    let mut text =
+                        "SteelSeries не возвращает текущие значения. Закройте GG.".to_string();
+                    if steel::changed(&old, &p) {
+                        text += &format!(
+                            "\nЗаменить ВСЕ уровни DPI на {:?} (активный №{})?",
+                            p.dpi.iter().map(|d| d[0]).collect::<Vec<_>>(),
+                            p.stage + 1
+                        );
+                    }
+                    if p.rate != old.rate {
+                        text += &format!("\nУстановить {} Гц?", p.hz());
+                    }
+                    if !question(self.h, &text) {
+                        return;
+                    }
+                }
+                if local_mode
+                    && !steel
+                    && (p.dpi != old.dpi || p.rate != old.rate || p.stage != old.stage)
+                {
+                    let warning = if p.g.as_ref().is_some_and(|d| d.corsair) {
+                        "Изменить профиль Corsair? Закройте iCUE. При смене частоты мышь может переподключиться."
+                    } else {
+                        "Изменить параметры сенсора? Закройте фирменную утилиту и не отключайте мышь до проверки."
+                    };
+                    if !question(self.h, warning) {
+                        return;
+                    }
+                }
+                if g&&!local_mode&&!question(self.h,"Применить настройки Logitech? Запись экспериментальная. Закройте G HUB, не отключайте мышь. Новый макрос занимает свободный сектор и не удаляется программой."){return}
                 let mac = e.pending.clone();
+                if mac.is_empty() && p.keys.iter().any(Vec::is_empty) {
+                    e.fail("Сначала сохраните макрос.");
+                    return;
+                }
                 if !mac.is_empty() && !p.keys.iter().any(Vec::is_empty) {
                     e.fail("Назначьте «Новый макрос» кнопке.");
                     return;
@@ -1409,7 +1521,7 @@ impl App {
                     "Записываю и проверяю изменения…",
                     move |r| {
                         if g {
-                            logi::save(&r, &old, &p, &mac)
+                            local::save(&r, &old, &p, &mac)
                         } else {
                             Maya::open(&r)?.save(&old, &p, activate)
                         }
@@ -1460,6 +1572,15 @@ impl App {
                 }
             }
             "binding" => p.keys[e.custom] = actions(g)[idx].1.clone(),
+            "localEdit" if local_mode => {
+                let data = p.keys[e.custom][1..].to_vec();
+                if !e.dirty() || question(self.h, "Заменить черновик макроса?")
+                {
+                    e.pending.clear();
+                    e.macro_loaded(Ok((1, data)));
+                    e.notice("После сохранения назначьте «Новый макрос» нужной кнопке.")
+                }
+            }
             "gmacro" => p.keys[e.custom] = vec![],
             "chord" => self.chord(),
             "mod" => {
@@ -1497,12 +1618,18 @@ impl App {
                 e.custom = tag[3..].parse().unwrap_or(0);
                 e.modifiers = 0;
                 let mut v = vec![item("keylist", "Клавиша    ›")];
+                if local_mode && e.p.keys[e.custom].first() == Some(&254) {
+                    v.push(item("localEdit", "Открыть макрос"))
+                }
                 if maya {
                     v.push(item("maclist", "Макрос    ›"))
                 } else if e.macros() {
                     v.push(item("gmacro", "Новый макрос"))
                 }
                 for (i, (s, b)) in actions(g).into_iter().enumerate() {
+                    if local_mode && i >= 5 {
+                        continue;
+                    }
                     v.push((format!("binding:{i}"), s, b == e.p.keys[e.custom]))
                 }
                 self.menu(v)
@@ -1565,4 +1692,41 @@ fn choose_color(h: HWND, b: &mut [u8]) {
             b.copy_from_slice(&d.rgb.to_le_bytes()[..3])
         }
     }
+}
+
+#[test]
+fn same_receiver_different_device() {
+    let r = Reading {
+        key: "one".into(),
+        name: "Model A".into(),
+        ..Default::default()
+    };
+    let mut e = Editor {
+        key: r.key.clone(),
+        source: r.clone(),
+        ..Default::default()
+    };
+    e.loaded(local::read(&r));
+    assert!(e.matches_device(&r) && e.local() && e.macros());
+    let mut other = r.clone();
+    other.name = "Model B".into();
+    assert!(!e.matches_device(&other));
+    e.recording = true;
+    e.delay = 2;
+    e.key_event(17, true);
+    e.key_event(67, true);
+    e.key_event(67, false);
+    e.key_event(17, false);
+    e.mouse_event(WM_MBUTTONDOWN, 0);
+    e.mouse_event(WM_MBUTTONUP, 0);
+    e.mouse_event(WM_MOUSEWHEEL, 120 << 16);
+    e.stop();
+    assert_eq!(
+        e.steps,
+        [(9, 1), (2, 6), (3, 6), (10, 1), (1, 4), (1, 0), (16, 1)]
+    );
+    assert_eq!(
+        unpack(&local::macro_data(&e.steps).unwrap()[1..]).unwrap(),
+        e.steps
+    );
 }

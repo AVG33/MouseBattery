@@ -9,8 +9,8 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Windows.Forms;
 
-[assembly: AssemblyVersion("2.1.1.0")]
-[assembly: AssemblyFileVersion("2.1.1.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
 [assembly: AssemblyDescription("One-time upgrade from Battery 1.x to the native Windows x64 application")]
 #if MOUSE
 [assembly: AssemblyProduct("Mouse Battery migration")]
